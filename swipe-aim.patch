@@ -1,0 +1,74 @@
+diff --git a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
+index c4fab8d..228421a 100644
+--- a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
++++ b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
+@@ -19852,7 +19852,69 @@ public class AssistantActivity extends Activity {
+             return true;
+         }
+ 
++        // Swipe-to-aim for the floating center mode; fixed center keeps the classic stick.
++        private float swipeLastX;
++        private float swipeLastY;
++        private float swipeTargetX;
++        private float swipeTargetY;
++
++        private final Runnable swipeTick = new Runnable() {
++            @Override
++            public void run() {
++                if (!rightStickGestureActive) {
++                    return;
++                }
++                long delay = Math.max(16L, touchpadSettings.intervalMs);
++                float nextX = currentStickX + (swipeTargetX - currentStickX) * 0.75f;
++                float nextY = currentStickY + (swipeTargetY - currentStickY) * 0.75f;
++                if (Math.abs(nextX) < 0.005f) nextX = 0f;
++                if (Math.abs(nextY) < 0.005f) nextY = 0f;
++                float decay = (float) Math.pow(0.8, delay / 16.7);
++                swipeTargetX *= decay;
++                swipeTargetY *= decay;
++                boolean idle = nextX == 0f && nextY == 0f
++                        && currentStickX == 0f && currentStickY == 0f;
++                currentStickX = nextX;
++                currentStickY = nextY;
++                if (!idle && !emitRightStick(nextX, nextY, false)) {
++                    rightStickGestureActive = false;
++                    clearUnavailableGestureVisual();
++                    return;
++                }
++                uiHandler.postDelayed(this, delay);
++            }
++        };
++
++        private float swipeAxis(float deltaPx, float axisSensitivity) {
++            float density = getResources().getDisplayMetrics().density;
++            float value = deltaPx / density * 0.042f * axisSensitivity
++                    * touchpadSettings.rightStickSensitivity;
++            float magnitude = Math.abs(value);
++            if (magnitude < 0.01f) {
++                return 0f;
++            }
++            float shaped = Math.min(1f, (magnitude - 0.01f) / 0.99f);
++            return Math.signum(value)
++                    * clampUnit(shaped * touchpadSettings.rightStickMaxOutput);
++        }
++
+         private boolean updateRightStickFromTouch(long eventTime, boolean force) {
++            if (!TouchpadSettings.RIGHT_STICK_CENTER_STATIC.equals(
++                    TouchpadSettings.normalizeRightStickCenterMode(
++                            touchpadSettings.rightStickCenterMode))) {
++                if (force) {
++                    swipeTargetX = 0f;
++                    swipeTargetY = 0f;
++                    uiHandler.removeCallbacks(swipeTick);
++                    uiHandler.post(swipeTick);
++                } else {
++                    swipeTargetX = swipeAxis(x - swipeLastX, 1.8f);
++                    swipeTargetY = swipeAxis(y - swipeLastY, 1.4f);
++                }
++                swipeLastX = x;
++                swipeLastY = y;
++                return true;
++            }
+             if (!force && eventTime - lastDispatchTime < touchpadSettings.intervalMs) {
+                 return true;
+             }
