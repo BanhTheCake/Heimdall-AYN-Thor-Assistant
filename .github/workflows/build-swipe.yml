@@ -11,7 +11,9 @@ jobs:
       - run: git apply mine/swipe-aim.patch
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: "17"}
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
       - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;30.0.14904198"
       - run: bash ./gradlew :assistant:assembleDebug
       - uses: actions/upload-artifact@v4
