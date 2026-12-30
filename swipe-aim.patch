@@ -1,31 +1,87 @@
 diff --git a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
-index c4fab8d..228421a 100644
+index c4fab8d..8fde3ed 100644
 --- a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
 +++ b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
-@@ -19852,7 +19852,69 @@ public class AssistantActivity extends Activity {
-             return true;
+@@ -18566,6 +18566,11 @@ public class AssistantActivity extends Activity {
          }
  
-+        // Swipe-to-aim for the floating center mode; fixed center keeps the classic stick.
-+        private float swipeLastX;
-+        private float swipeLastY;
-+        private float swipeTargetX;
-+        private float swipeTargetY;
+         private void drawRightStick(Canvas canvas) {
++            drawStockRightStick(canvas);
++            drawAimChips(canvas);
++        }
 +
-+        private final Runnable swipeTick = new Runnable() {
++        private void drawStockRightStick(Canvas canvas) {
+             float centerX = stickCenterX();
+             float centerY = stickCenterY();
+             float radius = rightStickRadiusPixels();
+@@ -19785,8 +19790,168 @@ public class AssistantActivity extends Activity {
+                     Color.red(color), Color.green(color), Color.blue(color));
+         }
+ 
++        // Swipe-to-aim: {sensX, sensY, deadzone, smoothing, relative(1) or direct(0)}
++        private final String[] aimNames = {"FPS Aim", "Action Cam", "Custom"};
++        private final float[][] aimPresets = {
++                {1.8f, 1.4f, 0.05f, 0.25f, 1f},
++                {1.1f, 0.95f, 0.08f, 0.40f, 0f},
++                {2.2f, 1.8f, 0.03f, 0.15f, 1f}};
++        private int aimIndex = -1;
++        private boolean aimChipTouch;
++        private float aimLastX, aimLastY, aimTargetX, aimTargetY;
++
++        private android.content.SharedPreferences aimPrefs() {
++            return getContext().getSharedPreferences("swipe_aim", 0);
++        }
++
++        private float[] aim() {
++            if (aimIndex < 0) {
++                aimIndex = aimPrefs().getInt("index", 0);
++                for (int i = 0; i < 5; i++) {
++                    aimPresets[2][i] = aimPrefs().getFloat("c" + i, aimPresets[2][i]);
++                }
++            }
++            return aimPresets[aimIndex];
++        }
++
++        private float aimShape(float value, float deadzone) {
++            float m = Math.abs(value);
++            return m < deadzone ? 0f
++                    : clampUnit(Math.signum(value) * (m - deadzone) / (1f - deadzone));
++        }
++
++        private void aimInput(boolean down) {
++            float[] p = aim();
++            if (p[4] > 0f) {
++                float k = 0.042f / getResources().getDisplayMetrics().density;
++                aimTargetX = down ? 0f : aimShape((x - aimLastX) * k * p[0], p[2] * 0.2f);
++                aimTargetY = down ? 0f : aimShape((y - aimLastY) * k * p[1], p[2] * 0.2f);
++                aimLastX = x;
++                aimLastY = y;
++            } else {
++                float r = Math.max(1f, Math.min(getWidth(), getHeight()) * 0.36f);
++                float nx = (x - getWidth() * 0.5f) / r;
++                float ny = (y - getHeight() * 0.5f) / r;
++                float length = Math.max(1f, (float) Math.hypot(nx, ny));
++                aimTargetX = aimShape(nx / length * p[0], p[2]);
++                aimTargetY = aimShape(ny / length * p[1], p[2]);
++            }
++        }
++
++        private final Runnable aimTick = new Runnable() {
 +            @Override
 +            public void run() {
 +                if (!rightStickGestureActive) {
 +                    return;
 +                }
-+                long delay = Math.max(16L, touchpadSettings.intervalMs);
-+                float nextX = currentStickX + (swipeTargetX - currentStickX) * 0.75f;
-+                float nextY = currentStickY + (swipeTargetY - currentStickY) * 0.75f;
++                float[] p = aim();
++                float alpha = 1f - Math.min(0.95f, Math.max(0.05f, p[3]));
++                float nextX = currentStickX + (aimTargetX - currentStickX) * alpha;
++                float nextY = currentStickY + (aimTargetY - currentStickY) * alpha;
++                if (p[4] > 0f) {
++                    aimTargetX *= 0.8f;
++                    aimTargetY *= 0.8f;
++                }
 +                if (Math.abs(nextX) < 0.005f) nextX = 0f;
 +                if (Math.abs(nextY) < 0.005f) nextY = 0f;
-+                float decay = (float) Math.pow(0.8, delay / 16.7);
-+                swipeTargetX *= decay;
-+                swipeTargetY *= decay;
 +                boolean idle = nextX == 0f && nextY == 0f
 +                        && currentStickX == 0f && currentStickY == 0f;
 +                currentStickX = nextX;
@@ -35,40 +91,111 @@ index c4fab8d..228421a 100644
 +                    clearUnavailableGestureVisual();
 +                    return;
 +                }
-+                uiHandler.postDelayed(this, delay);
++                invalidate();
++                uiHandler.postDelayed(this, 16L);
 +            }
 +        };
 +
-+        private float swipeAxis(float deltaPx, float axisSensitivity) {
-+            float density = getResources().getDisplayMetrics().density;
-+            float value = deltaPx / density * 0.042f * axisSensitivity
-+                    * touchpadSettings.rightStickSensitivity;
-+            float magnitude = Math.abs(value);
-+            if (magnitude < 0.01f) {
-+                return 0f;
++        private void drawAimChips(Canvas canvas) {
++            aim();
++            android.graphics.Paint paint = new android.graphics.Paint(1);
++            paint.setTextAlign(android.graphics.Paint.Align.CENTER);
++            float w = getWidth() / 3f;
++            float h = dp(30);
++            paint.setTextSize(Math.min(h * 0.45f, w * 0.17f));
++            for (int i = 0; i < 3; i++) {
++                paint.setColor(i == aimIndex ? 0xFFE2883A : 0xCC3A4556);
++                canvas.drawRoundRect(i * w + 3, 3, (i + 1) * w - 3, h, 12, 12, paint);
++                paint.setColor(0xFFFFFFFF);
++                canvas.drawText(aimNames[i], (i + 0.5f) * w, h * 0.68f, paint);
 +            }
-+            float shaped = Math.min(1f, (magnitude - 0.01f) / 0.99f);
-+            return Math.signum(value)
-+                    * clampUnit(shaped * touchpadSettings.rightStickMaxOutput);
 +        }
 +
-         private boolean updateRightStickFromTouch(long eventTime, boolean force) {
-+            if (!TouchpadSettings.RIGHT_STICK_CENTER_STATIC.equals(
-+                    TouchpadSettings.normalizeRightStickCenterMode(
-+                            touchpadSettings.rightStickCenterMode))) {
-+                if (force) {
-+                    swipeTargetX = 0f;
-+                    swipeTargetY = 0f;
-+                    uiHandler.removeCallbacks(swipeTick);
-+                    uiHandler.post(swipeTick);
-+                } else {
-+                    swipeTargetX = swipeAxis(x - swipeLastX, 1.8f);
-+                    swipeTargetY = swipeAxis(y - swipeLastY, 1.4f);
++        // Tap a chip to switch. Tap Custom again while selected to edit it.
++        private void selectAim(int index) {
++            aim();
++            boolean edit = index == 2 && aimIndex == 2;
++            aimIndex = index;
++            aimPrefs().edit().putInt("index", index).apply();
++            invalidate();
++            if (edit) editCustomAim();
++        }
++
++        private void editCustomAim() {
++            final String[] labels = {"Sensitivity X", "Sensitivity Y", "Deadzone", "Smoothing"};
++            final float[] min = {0.4f, 0.4f, 0f, 0f};
++            final float[] max = {4f, 4f, 0.3f, 0.85f};
++            final float[] p = aimPresets[2];
++            android.widget.LinearLayout box = new android.widget.LinearLayout(AssistantActivity.this);
++            box.setOrientation(android.widget.LinearLayout.VERTICAL);
++            box.setPadding(32, 16, 32, 0);
++            for (int i = 0; i < 4; i++) {
++                final int n = i;
++                final android.widget.TextView text = new android.widget.TextView(AssistantActivity.this);
++                text.setText(labels[n] + ": " + String.format(java.util.Locale.US, "%.2f", p[n]));
++                android.widget.SeekBar bar = new android.widget.SeekBar(AssistantActivity.this);
++                bar.setMax(100);
++                bar.setProgress(Math.round((p[n] - min[n]) / (max[n] - min[n]) * 100f));
++                bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
++                    public void onProgressChanged(android.widget.SeekBar b, int v, boolean user) {
++                        if (!user) return;
++                        p[n] = min[n] + (max[n] - min[n]) * v / 100f;
++                        text.setText(labels[n] + ": " + String.format(java.util.Locale.US, "%.2f", p[n]));
++                        aimPrefs().edit().putFloat("c" + n, p[n]).apply();
++                    }
++                    public void onStartTrackingTouch(android.widget.SeekBar b) { }
++                    public void onStopTrackingTouch(android.widget.SeekBar b) { }
++                });
++                box.addView(text);
++                box.addView(bar);
++            }
++            final android.widget.CheckBox swipe = new android.widget.CheckBox(AssistantActivity.this);
++            swipe.setText("Swipe mode (off = direct joystick)");
++            swipe.setChecked(p[4] > 0f);
++            swipe.setOnClickListener(new android.view.View.OnClickListener() {
++                public void onClick(android.view.View v) {
++                    p[4] = swipe.isChecked() ? 1f : 0f;
++                    aimPrefs().edit().putFloat("c4", p[4]).apply();
 +                }
-+                swipeLastX = x;
-+                swipeLastY = y;
++            });
++            box.addView(swipe);
++            android.widget.ScrollView scroll = new android.widget.ScrollView(AssistantActivity.this);
++            scroll.addView(box);
++            new android.app.AlertDialog.Builder(AssistantActivity.this)
++                    .setTitle("Custom").setView(scroll).setPositiveButton("OK", null).show();
++        }
++
+         private boolean handleRightStickTouch(MotionEvent event) {
+             int action = event.getActionMasked();
++            if (action == MotionEvent.ACTION_DOWN) {
++                aimChipTouch = y < dp(32);
++                if (aimChipTouch) {
++                    selectAim(Math.max(0, Math.min(2, (int) (x * 3 / Math.max(1, getWidth())))));
++                }
++            }
++            if (aimChipTouch) {
++                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++                    x = -1;
++                    y = -1;
++                }
 +                return true;
 +            }
+             if (action == MotionEvent.ACTION_DOWN) {
+                 rightStickErrorShown = false;
+                 uiHandler.removeCallbacks(rightStickKeepAlive);
+@@ -19853,6 +20018,15 @@ public class AssistantActivity extends Activity {
+         }
+ 
+         private boolean updateRightStickFromTouch(long eventTime, boolean force) {
++            aimInput(force);
++            if (force) {
++                uiHandler.removeCallbacks(aimTick);
++                uiHandler.post(aimTick);
++            }
++            return true;
++        }
++
++        private boolean unusedStockStickUpdate(long eventTime, boolean force) {
              if (!force && eventTime - lastDispatchTime < touchpadSettings.intervalMs) {
                  return true;
              }
