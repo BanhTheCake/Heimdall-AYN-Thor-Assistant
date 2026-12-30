@@ -1,0 +1,18 @@
+name: Build swipe APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 64b7ff0f5a8bf64256e7965367b4705c632326b9, fetch-depth: 0}
+      - uses: actions/checkout@v4
+        with: {path: mine}
+      - run: git apply mine/swipe-aim.patch
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;30.0.14904198"
+      - run: bash ./gradlew :assistant:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: heimdall-swipe, path: assistant/build/outputs/apk/debug/*.apk}
