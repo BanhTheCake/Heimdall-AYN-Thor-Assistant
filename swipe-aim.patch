@@ -1,5 +1,5 @@
 diff --git a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
-index c4fab8d..8fde3ed 100644
+index c4fab8d..c973d24 100644
 --- a/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
 +++ b/assistant/src/main/java/com/mastercook777/heimdall/AssistantActivity.java
 @@ -18566,6 +18566,11 @@ public class AssistantActivity extends Activity {
@@ -14,19 +14,20 @@ index c4fab8d..8fde3ed 100644
              float centerX = stickCenterX();
              float centerY = stickCenterY();
              float radius = rightStickRadiusPixels();
-@@ -19785,8 +19790,168 @@ public class AssistantActivity extends Activity {
+@@ -19785,8 +19790,204 @@ public class AssistantActivity extends Activity {
                      Color.red(color), Color.green(color), Color.blue(color));
          }
  
 +        // Swipe-to-aim: {sensX, sensY, deadzone, smoothing, relative(1) or direct(0)}
 +        private final String[] aimNames = {"FPS Aim", "Action Cam", "Custom"};
 +        private final float[][] aimPresets = {
-+                {1.8f, 1.4f, 0.05f, 0.25f, 1f},
-+                {1.1f, 0.95f, 0.08f, 0.40f, 0f},
-+                {2.2f, 1.8f, 0.03f, 0.15f, 1f}};
++                {1.8f, 1.4f, 0.05f, 0.25f, 1f, 0f, 0f},
++                {1.1f, 0.95f, 0.08f, 0.40f, 0f, 0f, 0f},
++                {2.2f, 1.8f, 0.03f, 0.15f, 1f, 0.15f, 1f}};
 +        private int aimIndex = -1;
 +        private boolean aimChipTouch;
 +        private float aimLastX, aimLastY, aimTargetX, aimTargetY;
++        private float aimPendingX, aimPendingY;
 +
 +        private android.content.SharedPreferences aimPrefs() {
 +            return getContext().getSharedPreferences("swipe_aim", 0);
@@ -35,7 +36,7 @@ index c4fab8d..8fde3ed 100644
 +        private float[] aim() {
 +            if (aimIndex < 0) {
 +                aimIndex = aimPrefs().getInt("index", 0);
-+                for (int i = 0; i < 5; i++) {
++                for (int i = 0; i < 7; i++) {
 +                    aimPresets[2][i] = aimPrefs().getFloat("c" + i, aimPresets[2][i]);
 +                }
 +            }
@@ -52,6 +53,15 @@ index c4fab8d..8fde3ed 100644
 +            float[] p = aim();
 +            if (p[4] > 0f) {
 +                float k = 0.042f / getResources().getDisplayMetrics().density;
++                if (down) {
++                    aimPendingX = 0f;
++                    aimPendingY = 0f;
++                }
++                if (!down && p[6] > 0f) {
++                    // Keep the whole swipe distance; the tick pays it out at up to full tilt.
++                    aimPendingX = Math.max(-6f, Math.min(6f, aimPendingX + (x - aimLastX) * k * p[0]));
++                    aimPendingY = Math.max(-6f, Math.min(6f, aimPendingY + (y - aimLastY) * k * p[1]));
++                }
 +                aimTargetX = down ? 0f : aimShape((x - aimLastX) * k * p[0], p[2] * 0.2f);
 +                aimTargetY = down ? 0f : aimShape((y - aimLastY) * k * p[1], p[2] * 0.2f);
 +                aimLastX = x;
@@ -79,6 +89,21 @@ index c4fab8d..8fde3ed 100644
 +                if (p[4] > 0f) {
 +                    aimTargetX *= 0.8f;
 +                    aimTargetY *= 0.8f;
++                }
++                if (p[4] > 0f && p[6] > 0f) {
++                    nextX = clampUnit(aimPendingX);
++                    nextY = clampUnit(aimPendingY);
++                    aimPendingX -= nextX;
++                    aimPendingY -= nextY;
++                    float m = (float) Math.hypot(nextX, nextY);
++                    if (m < 0.02f) {
++                        nextX = 0f;
++                        nextY = 0f;
++                    } else {
++                        float boost = (p[5] + (1f - p[5]) * Math.min(1f, m)) / m;
++                        nextX = clampUnit(nextX * boost);
++                        nextY = clampUnit(nextY * boost);
++                    }
 +                }
 +                if (Math.abs(nextX) < 0.005f) nextX = 0f;
 +                if (Math.abs(nextY) < 0.005f) nextY = 0f;
@@ -122,14 +147,15 @@ index c4fab8d..8fde3ed 100644
 +        }
 +
 +        private void editCustomAim() {
-+            final String[] labels = {"Sensitivity X", "Sensitivity Y", "Deadzone", "Smoothing"};
-+            final float[] min = {0.4f, 0.4f, 0f, 0f};
-+            final float[] max = {4f, 4f, 0.3f, 0.85f};
++            final String[] labels = {"Sensitivity X", "Sensitivity Y", "Deadzone", "Smoothing", "", "Anti-deadzone (distance mode)"};
++            final float[] min = {0.4f, 0.4f, 0f, 0f, 0f, 0f};
++            final float[] max = {4f, 4f, 0.3f, 0.85f, 1f, 0.4f};
 +            final float[] p = aimPresets[2];
 +            android.widget.LinearLayout box = new android.widget.LinearLayout(AssistantActivity.this);
 +            box.setOrientation(android.widget.LinearLayout.VERTICAL);
 +            box.setPadding(32, 16, 32, 0);
-+            for (int i = 0; i < 4; i++) {
++            for (int i = 0; i < 6; i++) {
++                if (i == 4) continue;
 +                final int n = i;
 +                final android.widget.TextView text = new android.widget.TextView(AssistantActivity.this);
 +                text.setText(labels[n] + ": " + String.format(java.util.Locale.US, "%.2f", p[n]));
@@ -159,6 +185,16 @@ index c4fab8d..8fde3ed 100644
 +                }
 +            });
 +            box.addView(swipe);
++            final android.widget.CheckBox distance = new android.widget.CheckBox(AssistantActivity.this);
++            distance.setText("Distance mode (closest to touchscreen; ignores smoothing)");
++            distance.setChecked(p[6] > 0f);
++            distance.setOnClickListener(new android.view.View.OnClickListener() {
++                public void onClick(android.view.View v) {
++                    p[6] = distance.isChecked() ? 1f : 0f;
++                    aimPrefs().edit().putFloat("c6", p[6]).apply();
++                }
++            });
++            box.addView(distance);
 +            android.widget.ScrollView scroll = new android.widget.ScrollView(AssistantActivity.this);
 +            scroll.addView(box);
 +            new android.app.AlertDialog.Builder(AssistantActivity.this)
@@ -183,7 +219,7 @@ index c4fab8d..8fde3ed 100644
              if (action == MotionEvent.ACTION_DOWN) {
                  rightStickErrorShown = false;
                  uiHandler.removeCallbacks(rightStickKeepAlive);
-@@ -19853,6 +20018,15 @@ public class AssistantActivity extends Activity {
+@@ -19853,6 +20054,15 @@ public class AssistantActivity extends Activity {
          }
  
          private boolean updateRightStickFromTouch(long eventTime, boolean force) {
